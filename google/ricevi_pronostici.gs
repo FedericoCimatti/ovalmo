@@ -226,6 +226,9 @@ var GH_RAMO = 'main';
 // dalle 9 all'una di notte, ora italiana: nel mezzo non si gioca e non si
 // consegna, e un giro a vuoto alle quattro del mattino non serve a nessuno
 var SVEGLIA_DA = 9, SVEGLIA_A = 1;
+// dopo quante sveglie di fila senza riuscire a collegarsi si manda la mail di
+// errore: sei, cioe' mezz'ora
+var SVEGLIE_PERSE_MAX = 6;
 
 /**
  * Chiede a GitHub di rigenerare il sito. La chiama l'attivazione a tempo.
@@ -256,13 +259,30 @@ function svegliaIlSito() {
 
   var url = 'https://api.github.com/repos/' + GH_REPO +
             '/actions/workflows/' + GH_WORKFLOW + '/dispatches';
-  var risp = UrlFetchApp.fetch(url, {
-    method: 'post',
-    contentType: 'application/json',
-    headers: {Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json'},
-    payload: JSON.stringify({ref: GH_RAMO}),
-    muteHttpExceptions: true
-  });
+  var risp;
+  try {
+    risp = UrlFetchApp.fetch(url, {
+      method: 'post',
+      contentType: 'application/json',
+      headers: {Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json'},
+      payload: JSON.stringify({ref: GH_RAMO}),
+      muteHttpExceptions: true
+    });
+  } catch (errore) {
+    // Qui GitHub non ha proprio risposto ("Address unavailable", timeout):
+    // muteHttpExceptions copre solo le risposte di errore, non le connessioni
+    // mancate. Di solito passa da solo in cinque minuti e non merita una mail;
+    // se pero' va avanti mezz'ora, meglio saperlo.
+    var perse = Number(proprieta.getProperty('SVEGLIE_PERSE') || 0) + 1;
+    proprieta.setProperty('SVEGLIE_PERSE', String(perse));
+    if (perse >= SVEGLIE_PERSE_MAX) {
+      throw new Error('GitHub irraggiungibile da ' + perse + ' sveglie di fila. ' + errore);
+    }
+    console.warn('GitHub irraggiungibile (' + perse + ' di fila), riprovo al prossimo giro: ' + errore);
+    return;
+  }
+  // ha risposto, bene o male: il conto delle connessioni mancate riparte
+  if (proprieta.getProperty('SVEGLIE_PERSE')) proprieta.deleteProperty('SVEGLIE_PERSE');
 
   var codice = risp.getResponseCode();
   if (codice === 204) return;          // 204 = accettato, e' l'esito giusto
